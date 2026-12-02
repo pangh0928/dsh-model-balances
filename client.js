@@ -4,8 +4,22 @@
  * A compact balance list pinned above the sidebar avatar (`sidebar.footer.action`).
  * One row per wallet: the DeepSeek account wallet and the API-key wallet are two
  * separate rows, and every other configured provider with a readable balance
- * follows. Data comes from the usage-billing plugin's aggregated route
- * `/api/billing/balance` (anonymous, loopback-guarded, 5-minute cache).
+ * follows. Data comes from two anonymous, loopback-guarded routes of the
+ * usage-billing plugin: `/api/billing/balance` (the remaining balance, cached
+ * 5 minutes) and `/api/billing/usage-stats` (today's spend per route). Each row
+ * therefore shows `name  today ¥x.xx  ¥remaining`.
+ *
+ * Spend attribution cannot rely on the balance rows' own route claims: the
+ * DeepSeek api-key and account rows both report `sourceRoute: "deepseek"`, and
+ * the account row reports no attributed route at all. So today's cost is read
+ * from the model×day×site dimension and re-bucketed with the harness's
+ * `<route>` / `<route>-official` (api key) and `<route>-account` (account
+ * wallet) split. Sites no wallet claims are reported as a residual in the
+ * tooltip rather than dropped.
+ *
+ * Providers that are registered but expose no balance are still listed, so the
+ * card mirrors what is actually usable: a provider without a readable balance
+ * says "quota unknown" instead of inventing a number.
  *
  * Behaviour: poll every 30s, refresh on click and when the tab becomes visible
  * again, never invent numbers (unavailable wallets render as "—" with the reason
@@ -21,6 +35,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'dsh-model-balances';
     const BALANCE_PATH = '/api/billing/balance';
+    const USAGE_PATH = '/api/billing/usage-stats';
     const POLL_MS = 30 * 1000;
     const MAX_ROWS = 5;
 
@@ -31,6 +46,7 @@ window.__ModuleLoader__.load({
         empty: '暂无余额数据',
         none: '暂无可显示的余额',
         error: '余额获取失败 · 点击重试',
+        missing: '需先安装 usage-billing 插件',
         loading: '载入中…',
         more: '还有 {n} 项',
         account: '账号',
@@ -38,10 +54,14 @@ window.__ModuleLoader__.load({
         signedOut: '未登录',
         notConfigured: '未配置',
         unavailable: '不可用',
+        unknown: '额度未知',
         updated: '更新于 {time}',
         hint: '点击刷新 · 每 30 秒自动更新',
         topup: '充值 {v}',
         granted: '赠金 {v}',
+        today: '今日 {v}',
+        totalToday: '今日合计 {v}',
+        unattributed: '未归属 {v}',
       },
       en: {
         title: 'Balance',
@@ -49,6 +69,7 @@ window.__ModuleLoader__.load({
         empty: 'No balance data',
         none: 'No balance to show',
         error: 'Failed to load balances · click to retry',
+        missing: 'Install the usage-billing plugin first',
         loading: 'Loading…',
         more: '{n} more',
         account: 'Account',
@@ -56,10 +77,14 @@ window.__ModuleLoader__.load({
         signedOut: 'Signed out',
         notConfigured: 'Not configured',
         unavailable: 'Unavailable',
+        unknown: 'Quota unknown',
         updated: 'Updated {time}',
         hint: 'Click to refresh · auto every 30s',
         topup: 'Top-up {v}',
         granted: 'Granted {v}',
+        today: 'Today {v}',
+        totalToday: 'Today total {v}',
+        unattributed: 'Unattributed {v}',
       },
     };
 
@@ -127,11 +152,180 @@ window.__ModuleLoader__.load({
       return await response.json();
     }
 
+    /**
+     * Daily spend per route, served by the same aggregation the billing
+     * dashboard reads. The payload is heavy but the host keeps a
+     * stale-while-revalidate cache, so a 30s poll is cheap.
+     */
+    async function requestUsage(signal) {
+      const response = await fetch(USAGE_PATH, { cache: 'no-store', signal });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return await response.json();
+    }
+
+    /**
+     * Every provider route the harness has actually registered (i.e. usable
+     * right now). The settings UI reads the same remote call. Returns [] when
+     * the bridge is unavailable so the card degrades to balances only.
+     */
+    async function requestProviders(ctx) {
+      try {
+        const llm = ctx && ctx.remote && ctx.remote.llm;
+        if (!llm || typeof llm.listProviders !== 'function') return [];
+        const result = await llm.listProviders();
+        const value = Array.isArray(result) ? result
+          : result && result.ok === true && Array.isArray(result.value) ? result.value
+            : result && Array.isArray(result.providers) ? result.providers
+              : [];
+        return value.filter((entry) => entry && typeof entry === 'object');
+      } catch (error) {
+        return [];
+      }
+    }
+
+    function providerId(entry) {
+      return String((entry && (entry.id || entry.route || entry.provider)) || '');
+    }
+
+    function providerName(entry, id) {
+      return String((entry && (entry.displayName || entry.name || entry.title)) || id);
+    }
+
+    function walletCovers(family, route) {
+      if (!route) return false;
+      return family === route || family.indexOf(route + '-') === 0 || route.indexOf(family + '-') === 0;
+    }
+
+    /** `direct:<route>` / `site:<origin>` / `unknown` → the id a wallet row can claim. */
+    function siteRoute(siteKey) {
+      const key = String(siteKey || '');
+      if (key.indexOf('direct:') === 0) return key.slice('direct:'.length);
+      if (key.indexOf('site:') === 0) return key.slice('site:'.length);
+      return key;
+    }
+
+    /**
+     * Route ids one balance row owns for spend attribution. A wallet never
+     * reports every route it pays for (DeepSeek's account row reports none and
+     * its api-key row reports only the bare `deepseek`), so the harness's
+     * `<route>-account` / `<route>-official` split is reconstructed here.
+     */
+    function walletRoutes(row) {
+      const base = String((row && (row.sourceRoute || row.provider)) || '');
+      const out = [];
+      if (base) {
+        if (row && row.walletKind === 'account') out.push(base + '-account');
+        else out.push(base, base + '-official');
+      }
+      if (row && Array.isArray(row.attributedRoutes)) {
+        for (const route of row.attributedRoutes) {
+          const id = String(route || '');
+          if (id && out.indexOf(id) === -1) out.push(id);
+        }
+      }
+      return out;
+    }
+
+    /** `YYYY-MM-DD` in the aggregation's own zone (days are cut there, not locally). */
+    function dayKey(stats) {
+      const zone = stats && stats.timezone && stats.timezone.name;
+      const now = new Date();
+      try {
+        if (zone) {
+          return new Intl.DateTimeFormat('en-CA', {
+            timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+          }).format(now);
+        }
+      } catch (error) {
+        // Unknown zone id: fall through to the device zone.
+      }
+      const shifted = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+      return shifted.toISOString().slice(0, 10);
+    }
+
+    /**
+     * Today's spend per wallet, taken from the aggregation's model×day×site
+     * dimension — the only dimension that knows which route a call went
+     * through. Routes no wallet claims stay a residual instead of being
+     * dropped silently or counted twice.
+     */
+    function attributeToday(rows, stats) {
+      const result = { day: '', byRow: new Map(), residual: 0, total: 0 };
+      const dimension = stats && stats.byDayModelsSite;
+      if (!dimension || typeof dimension !== 'object') return result;
+      const day = dayKey(stats);
+      result.day = day;
+      const modelMap = dimension[day];
+      if (!modelMap || typeof modelMap !== 'object') return result;
+
+      const byRoute = new Map();
+      for (const perSite of Object.values(modelMap)) {
+        if (!perSite || typeof perSite !== 'object') continue;
+        for (const [siteKey, usage] of Object.entries(perSite)) {
+          const cost = Number(usage && usage.cost);
+          if (!Number.isFinite(cost) || cost <= 0) continue;
+          const route = siteRoute(siteKey);
+          byRoute.set(route, (byRoute.get(route) || 0) + cost);
+        }
+      }
+
+      const owned = rows.map(walletRoutes);
+      for (const [route, cost] of byRoute) {
+        const wantsAccount = /-account$/.test(route);
+        let picked = -1;
+        for (let index = 0; index < rows.length; index += 1) {
+          if (owned[index].indexOf(route) === -1) continue;
+          const isAccount = !!(rows[index] && rows[index].walletKind === 'account');
+          if (wantsAccount === isAccount) { picked = index; break; }
+          if (picked === -1) picked = index;
+        }
+        result.total += cost;
+        if (picked === -1) {
+          result.residual += cost;
+          continue;
+        }
+        const row = rows[picked];
+        result.byRow.set(row, (result.byRow.get(row) || 0) + cost);
+      }
+      return result;
+    }
+
+    /**
+     * Balance rows come from the billing route; provider routes the billing
+     * aggregation does not know about become extra rows labelled as an unknown
+     * quota rather than an invented number.
+     */
+    function mergeProviders(rows, providers) {
+      const families = [];
+      for (const row of rows) {
+        if (!row) continue;
+        if (row.provider) families.push(String(row.provider));
+        if (row.sourceRoute) families.push(String(row.sourceRoute));
+        if (Array.isArray(row.attributedRoutes)) {
+          for (const route of row.attributedRoutes) families.push(String(route));
+        }
+      }
+      const extra = [];
+      const seen = new Set();
+      for (const entry of providers) {
+        const id = providerId(entry);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        if (families.some((family) => walletCovers(family, id))) continue;
+        extra.push({
+          synthetic: true,
+          provider: id,
+          displayName: providerName(entry, id),
+        });
+      }
+      return rows.concat(extra);
+    }
+
     function order(rows) {
       return rows.slice().sort((left, right) => {
-        const leftAccount = left && left.walletKind === 'account' ? 0 : 1;
-        const rightAccount = right && right.walletKind === 'account' ? 0 : 1;
-        if (leftAccount !== rightAccount) return leftAccount - rightAccount;
+        const rank = (row) => (row && row.synthetic ? 2 : row && row.walletKind === 'account' ? 0 : 1);
+        const byRank = rank(left) - rank(right);
+        if (byRank !== 0) return byRank;
         return String((left && left.displayName) || '').localeCompare(String((right && right.displayName) || ''));
       });
     }
@@ -139,7 +333,8 @@ window.__ModuleLoader__.load({
     function BalanceCell(props) {
       const wide = props.wide !== false;
       const translate = props.t;
-      const [state, setState] = useState({ phase: 'loading', rows: [], updatedAt: 0 });
+      const ctx = props.ctx;
+      const [state, setState] = useState({ phase: 'loading', rows: [], today: null, updatedAt: 0 });
       const sequence = useRef(0);
 
       const text = useCallback((key, vars) => {
@@ -158,15 +353,26 @@ window.__ModuleLoader__.load({
       const load = useCallback(async () => {
         const mine = ++sequence.current;
         try {
-          const data = await requestBalances();
+          const [balances, providers, usage] = await Promise.allSettled([
+            requestBalances(), requestProviders(ctx), requestUsage(),
+          ]);
           if (mine !== sequence.current) return;
+          if (balances.status === 'rejected') throw balances.reason;
+          const data = balances.value;
           const rows = data && Array.isArray(data.balances) ? data.balances : [];
-          setState({ phase: 'ready', rows: order(rows), updatedAt: Date.now() });
+          const usable = providers.status === 'fulfilled' ? providers.value : [];
+          // A missing usage payload only drops the spend column; the balances
+          // above it stay exactly as they were.
+          const stats = usage.status === 'fulfilled' ? usage.value : null;
+          const merged = order(mergeProviders(rows, usable));
+          const today = stats ? attributeToday(merged, stats) : null;
+          setState({ phase: 'ready', rows: merged, today, updatedAt: Date.now() });
         } catch (error) {
           if (mine !== sequence.current) return;
-          setState((previous) => ({ phase: 'error', rows: previous.rows, updatedAt: previous.updatedAt }));
+          const missing = /^HTTP 404$/.test(String(error && error.message));
+          setState((previous) => ({ ...previous, phase: missing ? 'missing' : 'error' }));
         }
-      }, []);
+      }, [ctx]);
 
       useEffect(() => {
         load();
@@ -192,17 +398,40 @@ window.__ModuleLoader__.load({
         ? new Date(state.updatedAt).toLocaleTimeString(currentLang() === 'zh' ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
         : '';
 
+      const lang = currentLang();
+
+      const spendOf = (row) => {
+        const map = state.today && state.today.byRow;
+        const value = map && row ? map.get(row) : 0;
+        return Number.isFinite(value) && value > 0 ? value : 0;
+      };
+
+      // Today's spend is always CNY: the aggregation reports costs in 元.
+      const spendText = (row) => {
+        const value = spendOf(row);
+        return value > 0 ? text('today', { v: money(value, 'CNY', lang) }) : '';
+      };
+
       const summarize = (row) => {
         const label = [row && row.displayName, walletLabel(row && row.walletKind, text)].filter(Boolean).join(' · ');
-        const value = row && row.isAvailable && row.totalBalance != null
-          ? money(row.totalBalance, row.currency, currentLang())
-          : reasonFor(row, text) || text('dash');
-        return label + '  ' + value;
+        let value;
+        if (row && row.synthetic) value = text('unknown');
+        else if (row && row.isAvailable && row.totalBalance != null) value = money(row.totalBalance, row.currency, lang);
+        else value = reasonFor(row, text) || text('dash');
+        return [label + '  ' + value, spendText(row)].filter(Boolean).join('  ');
       };
 
       const tooltip = () => {
         const lines = state.rows.map(summarize);
-        if (state.phase === 'error') lines.push(text('error'));
+        if (state.today && state.today.total > 0) {
+          lines.push('');
+          lines.push(text('totalToday', { v: money(state.today.total, 'CNY', lang) }));
+          if (state.today.residual > 0.0001) {
+            lines.push(text('unattributed', { v: money(state.today.residual, 'CNY', lang) }));
+          }
+        }
+        if (state.phase === 'missing') lines.push(text('missing'));
+        else if (state.phase === 'error') lines.push(text('error'));
         if (!lines.length) lines.push(state.phase === 'loading' ? text('loading') : text('empty'));
         lines.push('');
         lines.push(text('hint'));
@@ -224,41 +453,96 @@ window.__ModuleLoader__.load({
         }, '¥');
       }
 
-      const available = state.rows.filter((row) => row && row.isAvailable && row.totalBalance != null);
+      const available = state.rows.filter((row) => row && (
+        row.synthetic ? true : row.isAvailable && row.totalBalance != null
+      ));
       const visible = available.slice(0, MAX_ROWS);
       const hidden = available.length - visible.length;
       const rows = [];
 
-      if (state.phase === 'error') {
-        rows.push(h('div', { key: 'error', style: { color: 'var(--dsw-alias-state-error-primary, #c0392b)' } }, text('error')));
+      if (state.phase === 'error' || state.phase === 'missing') {
+        const missing = state.phase === 'missing';
+        rows.push(h('div', {
+          key: state.phase,
+          style: {
+            color: missing
+              ? 'var(--dsw-alias-label-tertiary, #999)'
+              : 'var(--dsw-alias-state-error-primary, #c0392b)',
+          },
+        }, text(missing ? 'missing' : 'error')));
       } else if (!visible.length) {
         rows.push(h('div', { key: 'empty', style: { color: 'var(--dsw-alias-label-tertiary, #999)' } },
           state.phase === 'loading' ? text('loading') : text('none')));
       } else {
+        // One wallet occupies two text lines: name + balance on top, today's spend
+        // (small, right-aligned under the balance) below. Keeping the spend off the
+        // first line is what leaves the provider name its full width.
+        const walletRow = (key, title, label, value, spend, muted) => h('div', {
+          key,
+          title,
+          style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 },
+        },
+          h('div', {
+            style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, minWidth: 0 },
+          },
+            label,
+            h('span', {
+              style: muted
+                ? { flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, #999)' }
+                : {
+                  flex: '0 0 auto', fontVariantNumeric: 'tabular-nums', fontWeight: 600,
+                  color: 'var(--dsw-alias-label-primary, #111)',
+                },
+            }, value)),
+          spend
+            ? h('div', {
+              style: {
+                textAlign: 'right', fontSize: 11, lineHeight: '14px',
+                fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-tertiary, #999)',
+              },
+            }, spend)
+            : null);
+
         for (const row of visible) {
+          if (row.synthetic) {
+            const label = row.displayName || row.provider || '?';
+            const spend = spendText(row);
+            rows.push(walletRow(
+              'provider:' + String(row.provider || ''),
+              [label, text('unknown'), spend].filter(Boolean).join('\n'),
+              h('span', {
+                style: {
+                  color: 'var(--dsw-alias-label-secondary, #666)',
+                  overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0,
+                },
+              }, label),
+              text('unknown'),
+              spend,
+              true,
+            ));
+            continue;
+          }
           const detail = [];
           if (row.walletKind) detail.push(walletLabel(row.walletKind, text));
-          if (row.topUpBalance != null) detail.push(text('topup', { v: money(row.topUpBalance, row.currency, currentLang()) }));
-          if (row.grantedBalance != null) detail.push(text('granted', { v: money(row.grantedBalance, row.currency, currentLang()) }));
-          rows.push(h('div', {
-            key: String(row.provider || '') + ':' + String(row.walletKind || ''),
-            title: [row.displayName || '', detail.filter(Boolean).join(' · ')].filter(Boolean).join('\n'),
-            style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
-          },
+          if (row.topUpBalance != null) detail.push(text('topup', { v: money(row.topUpBalance, row.currency, lang) }));
+          if (row.grantedBalance != null) detail.push(text('granted', { v: money(row.grantedBalance, row.currency, lang) }));
+          const spend = spendText(row);
+          rows.push(walletRow(
+            String(row.provider || '') + ':' + String(row.walletKind || ''),
+            [row.displayName || '', detail.filter(Boolean).join(' · '), spend].filter(Boolean).join('\n'),
             h('span', {
-              style: { color: 'var(--dsw-alias-label-secondary, #666)', whiteSpace: 'nowrap' },
+              style: {
+                color: 'var(--dsw-alias-label-secondary, #666)',
+                overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0,
+              },
             }, [
               row.displayName || row.provider || '?',
               row.walletKind
                 ? h('span', { style: { marginLeft: 4, opacity: 0.6 } }, walletLabel(row.walletKind, text))
                 : null,
             ]),
-            h('span', {
-              style: {
-                fontVariantNumeric: 'tabular-nums', fontWeight: 600,
-                color: 'var(--dsw-alias-label-primary, #111)',
-              },
-            }, money(row.totalBalance, row.currency, currentLang())),
+            money(row.totalBalance, row.currency, lang),
+            spend,
           ));
         }
         if (hidden > 0) {
@@ -278,7 +562,11 @@ window.__ModuleLoader__.load({
         title: tooltip(),
         onClick: refresh,
         style: {
-          boxSizing: 'border-box', flex: '1 1 0%', minWidth: 0, alignSelf: 'stretch',
+          // `flex-basis: 100%` makes this card claim the whole footer row instead of
+          // splitting it with whatever else is registered: neighbours keep their own
+          // seat (the usage-billing card shrinks itself to a 36px icon) and this card
+          // keeps the rest, which is what leaves each wallet row enough width.
+          boxSizing: 'border-box', flex: '1 1 100%', width: '100%', minWidth: 0, alignSelf: 'stretch',
           display: 'flex', flexDirection: 'column', gap: 4,
           padding: '10px 12px', borderRadius: 12, cursor: 'pointer', userSelect: 'none',
           border: '1px solid var(--dsw-alias-border-l1, rgba(0,0,0,.06))',
@@ -313,7 +601,7 @@ window.__ModuleLoader__.load({
           order: 100,
           locale: NS,
           label: () => fallback('title'),
-        }, (props) => h(BalanceCell, { wide: props.wide, t: props.t })));
+        }, (props) => h(BalanceCell, { wide: props.wide, t: props.t, ctx })));
       },
     };
   },

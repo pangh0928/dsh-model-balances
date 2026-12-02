@@ -1,10 +1,13 @@
 {
   "name": "dsh-model-balances",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Show the available balance of every configured model provider at the bottom of the DSH sidebar.",
   "type": "module",
   "license": "MIT",
   "author": "pangh0928",
+  "engines": {
+    "dsh": ">=0.2.2-rc.1"
+  },
   "keywords": [
     "dsh-plugin",
     "dsh",
@@ -31,8 +34,9 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
-    "docs",
     "icon.svg",
+    "screenshots",
+    "screenshots.json",
     "README.md"
   ],
   "peerDependencies": {
