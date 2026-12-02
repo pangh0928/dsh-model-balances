@@ -1,0 +1,58 @@
+{
+  "name": "dsh-model-balances",
+  "version": "0.1.0",
+  "description": "Show the available balance of every configured model provider at the bottom of the DSH sidebar.",
+  "type": "module",
+  "license": "MIT",
+  "author": "pangh0928",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "balance",
+    "usage",
+    "sidebar"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pangh0928/dsh-model-balances.git"
+  },
+  "homepage": "https://github.com/pangh0928/dsh-model-balances#readme",
+  "bugs": {
+    "url": "https://github.com/pangh0928/dsh-model-balances/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@kenz1117/dsh-ui-usage-billing": ">=1.8.0"
+  },
+  "peerDependenciesMeta": {
+    "@kenz1117/dsh-ui-usage-billing": {
+      "optional": true
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

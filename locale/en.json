@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Model Balances",
+    "description": "A persistent wallet balance list above the sidebar avatar: the signed-in account wallet and the API-key wallet are separate rows, refreshed on click and every 30 seconds."
+  }
+}
