@@ -55,10 +55,10 @@
 推荐在 DSH 桌面端的 **Plugins → Plugin Market** 搜索「模型余额」安装；需要同时安装
 `@kenz1117/dsh-ui-usage-billing`（提供余额聚合路由），否则卡片会提示先安装该插件。
 
-命令行安装到 `web` profile：
+命令行安装（需要指定 profile 时加 `--profile <名字>`，桌面端为 `desktop`）：
 
 ```bash
-dsh plugin --profile web add github:pangh0928/dsh-model-balances
+dsh plugin add dsh-model-balances
 ```
 
 本地开发时也可以直接把目录装进当前 profile（会写入 `~/.dsh/profiles/desktop/package.json`
