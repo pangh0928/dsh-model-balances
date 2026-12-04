@@ -1,7 +1,8 @@
 /**
  * dsh-model-balances — browser half.
  *
- * A compact balance list pinned above the sidebar avatar (`sidebar.footer.action`).
+ * A compact balance list floating at the left edge of the composer
+ * (`shell.overlay`, pinned by runtime measurement of the composer card).
  * One row per wallet: the DeepSeek account wallet and the API-key wallet are two
  * separate rows, and every other configured provider with a readable balance
  * follows. Data comes from two anonymous, loopback-guarded routes of the
@@ -38,6 +39,10 @@ window.__ModuleLoader__.load({
     const USAGE_PATH = '/api/billing/usage-stats';
     const POLL_MS = 30 * 1000;
     const MAX_ROWS = 5;
+    const FLOAT_WIDTH = 268;
+    const FLOAT_GAP = 12;
+    const FLOAT_MIN_WIDTH = 180;
+    const POSITION_KEY = 'dsh-model-balances:position:v1';
 
     const DICT = {
       zh: {
@@ -56,7 +61,7 @@ window.__ModuleLoader__.load({
         unavailable: '不可用',
         unknown: '额度未知',
         updated: '更新于 {time}',
-        hint: '点击刷新 · 每 30 秒自动更新',
+        hint: '拖动可移到窗口任意位置 · 双击回到输入框左侧 · 点击刷新',
         topup: '充值 {v}',
         granted: '赠金 {v}',
         today: '今日 {v}',
@@ -79,7 +84,7 @@ window.__ModuleLoader__.load({
         unavailable: 'Unavailable',
         unknown: 'Quota unknown',
         updated: 'Updated {time}',
-        hint: 'Click to refresh · auto every 30s',
+        hint: 'Drag to move it anywhere · double-click to dock left of the composer · click to refresh',
         topup: 'Top-up {v}',
         granted: 'Granted {v}',
         today: 'Today {v}',
@@ -330,6 +335,85 @@ window.__ModuleLoader__.load({
       });
     }
 
+    /**
+     * The card sits left of the composer, so it needs the composer's geometry.
+     * `shell.overlay` is viewport-fixed and knows nothing about the composer, so
+     * find the input's textarea, walk up to the rounded card that wraps it, and
+     * pin this card's right edge to that card's left edge. Re-measured on resize,
+     * scroll and a slow timer because the composer moves when the sidebar,
+     * window or the message list changes size.
+     */
+    function useComposerAnchor() {
+      const [anchor, setAnchor] = useState(null);
+
+      useEffect(() => {
+        let frame = 0;
+        let alive = true;
+        let warned = false;
+
+        const measure = () => {
+          if (!alive || typeof document === 'undefined') return;
+          // The shipped composer card carries `data-composer-card`; its input is a
+          // Lexical editor (`[data-composer-input]`, contenteditable div with
+          // role="textbox"), not a textarea, so measure the card itself.
+          let box = null;
+          const card = document.querySelector('[data-composer-card]');
+          if (card) box = card.getBoundingClientRect();
+          if ((!box || box.width < 200) && document.querySelector('[data-composer-input]')) {
+            const input = document.querySelector('[data-composer-input]').getBoundingClientRect();
+            box = { left: input.left - 16, bottom: input.bottom + 12, width: input.width + 32 };
+          }
+          if (!box || box.width < 200) {
+            if (!warned) {
+              warned = true;
+              console.warn('[dsh-model-balances] composer card not found; floating card stays hidden');
+            }
+            setAnchor(null);
+            return;
+          }
+          const height = window.innerHeight || 0;
+          const room = box.left - FLOAT_GAP - 8;
+          // No room left of the composer (narrow window): hide instead of
+          // covering the input.
+          if (room < FLOAT_MIN_WIDTH) {
+            setAnchor(null);
+            return;
+          }
+          const width = Math.min(FLOAT_WIDTH, room);
+          const left = Math.max(8, box.left - width - FLOAT_GAP);
+          const bottom = Math.max(8, height - box.bottom);
+          setAnchor((previous) => (
+            previous
+              && Math.abs(previous.left - left) < 1
+              && Math.abs(previous.bottom - bottom) < 1
+              && Math.abs(previous.width - width) < 1
+              ? previous
+              : { left, bottom, width }
+          ));
+        };
+
+        const schedule = () => {
+          cancelAnimationFrame(frame);
+          frame = requestAnimationFrame(measure);
+        };
+
+        schedule();
+        window.addEventListener('resize', schedule);
+        document.addEventListener('scroll', schedule, true);
+        const timer = setInterval(measure, 2000);
+
+        return () => {
+          alive = false;
+          cancelAnimationFrame(frame);
+          window.removeEventListener('resize', schedule);
+          document.removeEventListener('scroll', schedule, true);
+          clearInterval(timer);
+        };
+      }, []);
+
+      return anchor;
+    }
+
     function BalanceCell(props) {
       const wide = props.wide !== false;
       const translate = props.t;
@@ -562,18 +646,229 @@ window.__ModuleLoader__.load({
         title: tooltip(),
         onClick: refresh,
         style: {
-          // `flex-basis: 100%` makes this card claim the whole footer row instead of
-          // splitting it with whatever else is registered: neighbours keep their own
-          // seat (the usage-billing card shrinks itself to a 36px icon) and this card
-          // keeps the rest, which is what leaves each wallet row enough width.
-          boxSizing: 'border-box', flex: '1 1 100%', width: '100%', minWidth: 0, alignSelf: 'stretch',
+          // Floating over the frame, left of the composer: the width comes from
+          // the anchor wrapper, never from the footer row.
+          boxSizing: 'border-box', width: '100%', minWidth: 0,
           display: 'flex', flexDirection: 'column', gap: 4,
           padding: '10px 12px', borderRadius: 12, cursor: 'pointer', userSelect: 'none',
           border: '1px solid var(--dsw-alias-border-l1, rgba(0,0,0,.06))',
-          background: 'var(--dsw-alias-bg-layer-1, transparent)',
+          background: 'var(--dsw-alias-bg-layer-1, #fff)',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.12)',
+          maxHeight: 'min(320px, 45vh)', overflowY: 'auto', overflowX: 'hidden',
           fontSize: 13, lineHeight: '19px', whiteSpace: 'nowrap',
         },
       }, rows);
+    }
+
+    /**
+     * The card sits left of the composer by default, but it can be dragged to any
+     * spot in the window. `shell.overlay` is viewport-fixed and knows nothing
+     * about the composer, so the docked position is measured from the composer
+     * card and the dragged position is kept in viewport coordinates.
+     */
+    function clamp(value, min, max) {
+      return Math.min(Math.max(value, min), max);
+    }
+
+    function readStoredPosition() {
+      try {
+        const raw = window.localStorage.getItem(POSITION_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed.left !== 'number' || typeof parsed.top !== 'number') return null;
+        return { left: parsed.left, top: parsed.top };
+      } catch (error) {
+        return null;
+      }
+    }
+
+    function storePosition(position) {
+      try {
+        if (position) window.localStorage.setItem(POSITION_KEY, JSON.stringify(position));
+        else window.localStorage.removeItem(POSITION_KEY);
+      } catch (error) {
+        // A blocked localStorage only costs persistence, never the card.
+      }
+    }
+
+    /**
+     * Viewport-fixed wrapper: docked left of the composer until dragged, hidden
+     * when the window is too narrow to hold it beside the input. Double-click
+     * forgets the dragged position and docks it again.
+     */
+    function BalanceFloat(props) {
+      const anchor = useComposerAnchor();
+      const [position, setPosition] = useState(readStoredPosition);
+      const [dragging, setDragging] = useState(false);
+      const [dockedTop, setDockedTop] = useState(null);
+      const box = useRef(null);
+      const drag = useRef(null);
+      const suppressClick = useRef(false);
+      const width = anchor ? anchor.width : Math.min(FLOAT_WIDTH, (window.innerWidth || FLOAT_WIDTH) - 16);
+
+      // The docked anchor is expressed as `bottom`; a dragged position needs a
+      // `top`, so measure the card once it has a height.
+      useEffect(() => {
+        if (!anchor || position) return undefined;
+        let alive = true;
+        const measure = () => {
+          const node = box.current;
+          if (!alive || !node) return;
+          const height = node.getBoundingClientRect().height;
+          if (!height) return;
+          const top = Math.max(8, (window.innerHeight || 0) - anchor.bottom - height);
+          setDockedTop((previous) => (previous != null && Math.abs(previous - top) < 1 ? previous : top));
+        };
+        measure();
+        const timer = setInterval(measure, 1500);
+        window.addEventListener('resize', measure);
+        return () => {
+          alive = false;
+          clearInterval(timer);
+          window.removeEventListener('resize', measure);
+        };
+      }, [anchor, position]);
+
+      // Keep a dragged card inside the window when it grows or shrinks.
+      useEffect(() => {
+        if (!position) return undefined;
+        const fit = () => {
+          const node = box.current;
+          const height = node ? node.getBoundingClientRect().height : 0;
+          const maxLeft = Math.max(8, (window.innerWidth || 0) - width - 8);
+          const maxTop = Math.max(8, (window.innerHeight || 0) - height - 8);
+          setPosition((previous) => {
+            if (!previous) return previous;
+            const left = clamp(previous.left, 8, maxLeft);
+            const top = clamp(previous.top, 8, maxTop);
+            return left === previous.left && top === previous.top ? previous : { left, top };
+          });
+        };
+        fit();
+        // The card has no height on first paint; re-fit once it does.
+        const frame = requestAnimationFrame(fit);
+        window.addEventListener('resize', fit);
+        return () => {
+          cancelAnimationFrame(frame);
+          window.removeEventListener('resize', fit);
+        };
+      }, [position, width]);
+
+      const beginDrag = (event) => {
+        if (event.button != null && event.button !== 0) return;
+        const node = box.current;
+        if (!node) return;
+        // A stale suppression flag would swallow this gesture's click.
+        suppressClick.current = false;
+        const rect = node.getBoundingClientRect();
+        drag.current = {
+          offsetX: event.clientX - rect.left,
+          offsetY: event.clientY - rect.top,
+          startX: event.clientX,
+          startY: event.clientY,
+          moved: false,
+          pointerId: event.pointerId,
+        };
+        try {
+          node.setPointerCapture(event.pointerId);
+        } catch (error) {
+          // Pointer capture is best-effort; the window listeners still work.
+        }
+        setDragging(true);
+        event.preventDefault();
+      };
+
+      const moveDrag = (event) => {
+        const current = drag.current;
+        const node = box.current;
+        if (!current || !node) return;
+        if (!current.moved) {
+          if (Math.abs(event.clientX - current.startX) < 3 && Math.abs(event.clientY - current.startY) < 3) return;
+          current.moved = true;
+          setDockedTop(null);
+        }
+        const rect = node.getBoundingClientRect();
+        const maxLeft = Math.max(8, (window.innerWidth || 0) - rect.width - 8);
+        const maxTop = Math.max(8, (window.innerHeight || 0) - rect.height - 8);
+        setPosition({
+          left: clamp(event.clientX - current.offsetX, 8, maxLeft),
+          top: clamp(event.clientY - current.offsetY, 8, maxTop),
+        });
+        event.preventDefault();
+      };
+
+      const endDrag = (event) => {
+        const current = drag.current;
+        if (!current) return;
+        drag.current = null;
+        setDragging(false);
+        const node = box.current;
+        try {
+          if (node && current.pointerId != null) node.releasePointerCapture(current.pointerId);
+        } catch (error) {
+          // Capture may already be released.
+        }
+        if (current.moved) {
+          suppressClick.current = true;
+          if (node) {
+            const rect = node.getBoundingClientRect();
+            storePosition({ left: rect.left, top: rect.top });
+          }
+        } else if (event.type === 'pointerup') {
+          // A plain click still refreshes through the card's own onClick.
+        }
+      };
+
+      // Swallow the click that follows a drag, and the second click of a
+      // double-click (double-click re-docks instead of refreshing twice).
+      const handleClickCapture = (event) => {
+        if (suppressClick.current) {
+          suppressClick.current = false;
+          event.stopPropagation();
+          event.preventDefault();
+          return;
+        }
+        if (event.detail > 1) {
+          event.stopPropagation();
+          event.preventDefault();
+        }
+      };
+
+      const resetPosition = (event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        storePosition(null);
+        setPosition(null);
+        setDockedTop(null);
+      };
+
+      if (!anchor && !position) return null;
+
+      const style = {
+        position: 'fixed',
+        left: position ? position.left : anchor.left,
+        width,
+        zIndex: 60,
+        pointerEvents: 'auto',
+        cursor: dragging ? 'grabbing' : 'grab',
+        touchAction: 'none',
+        userSelect: 'none',
+      };
+      if (position) style.top = position.top;
+      else if (dockedTop != null) style.top = dockedTop;
+      else style.bottom = anchor.bottom;
+
+      return h('div', {
+        'data-dsh-model-balances': 'float',
+        ref: box,
+        style,
+        onPointerDown: beginDrag,
+        onPointerMove: moveDrag,
+        onPointerUp: endDrag,
+        onPointerCancel: endDrag,
+        onClickCapture: handleClickCapture,
+        onDoubleClick: resetPosition,
+      }, h(BalanceCell, { wide: true, t: props.t, ctx: props.ctx }));
     }
 
     return {
@@ -589,19 +884,16 @@ window.__ModuleLoader__.load({
           // A missing dictionary only degrades the label, never the card.
         }
 
-        // No host container mutation on purpose: `sidebar.footer.action` is a plain
-        // horizontal flex row shared with other plugins, and the community footer
-        // convention forbids injecting `flex-direction` / `flex-wrap` / `order` into
-        // it. Instead this card simply claims the remaining width with `flex: 1 1 0`
-        // and lets its neighbours keep their own seat (the usage-billing card turns
-        // itself into a 36px icon when it detects a neighbour — that is its own call).
-        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-          name: 'sidebar.footer.action',
-          id: 'model-balances',
-          order: 100,
+        // The card no longer competes for the sidebar footer row: it lives in the
+        // frame-wide overlay, pinned left of the composer. That frees
+        // `sidebar.footer.action` for the plugins that own it.
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'model-balances.floating',
+          order: 110,
           locale: NS,
           label: () => fallback('title'),
-        }, (props) => h(BalanceCell, { wide: props.wide, t: props.t, ctx })));
+        }, (props) => h(BalanceFloat, { t: props.t, ctx })));
       },
     };
   },
