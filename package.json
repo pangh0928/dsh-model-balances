@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-balances",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Show the available balance of every configured model provider in a card floating left of the DSH composer status row.",
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "dsh",
     "balance",
     "usage",
-    "sidebar",
+    "overlay",
     "composer"
   ],
   "repository": {
