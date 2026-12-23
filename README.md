@@ -1,69 +1,51 @@
 # dsh-model-balances
 
-在 DSH 输入框左侧常驻一张余额卡片（贴着输入框左边缘，随窗口大小自动收窄；窗口太窄时自动隐藏；也可以拖到窗口内任意位置），按钱包逐行显示各模型提供商的可用余额。
+![dsh-model-balances 0.3.0 功能总览：输入框左侧悬浮余额卡、右键菜单与右侧会话面板](screenshots/preview.png)
 
-- DeepSeek 的**登录账号钱包**与**API Key 钱包**分行显示，各自独立；
-- 每行的余额下方有一行小字，是该钱包**今日花费**（当天这个账号 / Key 用掉多少，按 DSH 会话日志归因）；
-- 其它已配置且有余额接口的提供商（Kimi、智谱 GLM、xAI 等）依次列出；
-- **已接入但没有余额接口的提供商也会列出**，显示「额度未知」——不编造数字，也不把可用的模型藏起来；
-- 未登录、未配置、不可读的钱包显示原因，不显示 0；
-- 每次显示的都是真实返回值，不做估算。
+在 DSH 输入框左侧常驻一张余额卡片，按钱包显示各模型提供商的**可用余额、今日花费和估算的可用天数**。右键可以把它移到右侧会话面板，或回到输入框左侧；低余额与欠费会直接标出。
 
-![输入框左侧的余额卡片](screenshots/float.png)
+> 截图为 0.3.0 暗色主题下的实机截图，金额已打码。
 
-> 截图里卡片贴着输入框左侧：每个钱包两行——名称与余额一行，余额下方的小字是今日花费。图中金额已打马赛克。
+## 功能
 
-## 数据来源
+- **多钱包余额**：DeepSeek 的登录账号钱包与 API Key 钱包分两行；其他已配置且有余额接口的提供商（Kimi、智谱 GLM、xAI 等）依次列出。已接入但没有余额接口的提供商显示「额度未知」；未登录、未配置、不可读的钱包显示原因，不显示 0。
+- **今日花费**：每个钱包按 DSH 的用量记录归因当天花费，日期时区跟随接口响应，不用浏览器时区；没有归属到任何钱包的金额保留在今日合计的详情里。
+- **可用天数估算**：用近 7 天里有使用天数的日均消耗估算当前余额还能用多久（不足 1 天、超过 365 天单独标示）。没有足够用量数据时不显示，不编造。
+- **低余额与欠费提示**：折算成人民币后低于 ¥50 的余额标黄为「余额偏低」，负数标红为「已欠费」，并在卡片标题下方汇总。
+- **充值记录**：同一钱包同币种两次成功读取之间余额上涨 ≥ 0.01 视为充值到账，弹出提示并保留最近 20 条记录。
+- **订阅与中转站额度**：如果 usage-billing 提供订阅额度窗口或中转站额度，会继续列出剩余额度、重置时间或可用余额。
+- **两种位置**：默认悬浮在输入框左侧，可拖到窗口内任意位置，双击回到默认位置；窄窗口下收成 36px 的 `¥` 图标，点击展开。右键可移到右侧会话面板，与内置的上下文、系统状态并排；两处互斥显示，位置会被记住。
+- **右键菜单**：回到输入框左侧 / 移到右侧会话面板 / 刷新 / 复制余额摘要；切换位置后共享 Toast 带「撤销」。
+- **其他**：30 秒轮询，点击卡片立即刷新，标签页重新可见时也刷新；超过 5 个钱包折叠；中文 / 英文跟随 DSH 语言；配色只用 `--dsw-*` 主题变量。
 
-行数据来自三处：
+## 截图
 
-1. **余额金额**：本机 `@kenz1117/dsh-ui-usage-billing` 插件提供的聚合路由 `GET /api/billing/balance`
-   （anonymous + 回环守卫 + 5 分钟缓存）。本插件不持有任何密钥，也不直接请求厂商接口；
-   该插件未安装或不可用时，卡片显示「暂无余额数据」。
-2. **可用提供商**：`ctx.remote.llm.listProviders()`，即当前真正注册成功、可调用的 provider 路由。
-   用于给没有余额接口的提供商补一行「额度未知」。
-3. **今日花费**：同一个插件的用量聚合路由 `GET /api/billing/usage-stats`，取 `byDayModelsSite[今天]`
-   按站点汇总。`api-key` 钱包认领 `<route>` 与 `<route>-official`，`account` 钱包认领 `<route>-account`，
-   都没被认领的金额记入 tooltip 的「未归属」。日期用响应里的 `timezone`（跟随 DSH，Asia/Shanghai），
-   不用浏览器时区，所以跨时区不会错一天。
+![输入框左侧的余额悬浮卡](screenshots/float.png)
 
-## 行为
+![余额卡的右键菜单](screenshots/menu.png)
 
-- 挂载即拉取，之后每 30 秒轮询；点击卡片立即刷新；标签页重新可见时补一次。
-- 卡片**可以拖拽**到窗口内任意位置（按住卡片拖动，松开即停在该处，位置记在 `localStorage`，重开页面仍在原处）；**双击卡片**回到输入框左侧的默认位置。
-- 每个钱包占两行：名称与余额一行、今日花费小一号字右对齐贴在余额下方；卡片默认 268px 宽，输入框左侧空间不足时自动收窄，不会挤掉钱包名字。
-- 超过 5 行折叠为「还有 N 项」；行内 tooltip 显示充值 / 赠金拆分，以及今日合计与未归属金额。
-- 停在默认位置时，输入框左侧不足 180px 就整张卡片自动隐藏（不覆盖输入框）；拖到别处后不受这条限制，窗口缩小时会被收回窗口内。tooltip 仍可看到全部钱包。
-- 未检测到 `@kenz1117/dsh-ui-usage-billing`（余额路由返回 404）时，卡片直接提示先安装该插件，而不是显示 0。
-- 只使用 `--dsw-*` 主题变量，跟随明暗主题；不向宿主容器注入布局样式。
+![右侧会话面板里的余额区块](screenshots/panel.png)
 
-## 接口约定
+## 数据来源与隐私
 
-请求头需带 `x-dsh-billing-client-version` / `-locale` / `-timezone-offset`，缺失时账号钱包会以
-`no-metadata` 隐藏。响应形如：
-
-```json
-{ "balances": [
-  { "provider": "deepseek", "displayName": "DeepSeek", "walletKind": "account",
-    "currency": "CNY", "totalBalance": 12.34, "isAvailable": true },
-  { "provider": "deepseek", "displayName": "DeepSeek API", "walletKind": "api-key",
-    "currency": "CNY", "totalBalance": 4586.43, "isAvailable": true }
-] }
-```
+- 数据来自同源本机接口，由 usage-billing 插件提供：
+  - `GET /api/billing/balance`：各钱包可用余额；
+  - `GET /api/billing/usage-stats`：今日花费与近 7 天的用量；
+  - `GET /api/billing/pricing`：USD / EUR 折人民币汇率（5 分钟缓存）；
+  - `GET /api/billing/subscriptions`、`GET /api/billing/relay-quotas`：可选的订阅额度与中转站额度（60 秒缓存）。
+- 可用提供商列表来自 `ctx.remote.llm.listProviders()`，用于给没有余额接口的提供商补充「额度未知」。
+- 本插件**不持有密钥、不直接请求厂商接口、不联网**；只读 usage-billing 暴露的本机路由。
+- 只在本机 `localStorage` 保存界面状态：`dsh-model-balances:position:v1`（拖拽位置）、`dsh-model-balances:placement:v1`（悬浮卡 / 右侧面板）、`dsh-model-balances:snapshot:v1`（上次余额快照）与 `dsh-model-balances:topups:v1`（最近充值记录）。清除这些 key 可重置状态。
 
 ## 安装
 
-推荐在 DSH 桌面端的 **Plugins → Plugin Market** 搜索「模型余额」安装；需要同时安装
-`@kenz1117/dsh-ui-usage-billing`（提供余额聚合路由），否则卡片会提示先安装该插件。
-
-命令行安装（需要指定 profile 时加 `--profile <名字>`，桌面端为 `desktop`）：
+在 DSH 的插件市场搜索「模型余额」安装，或命令行：
 
 ```bash
 dsh plugin add dsh-model-balances
 ```
 
-本地开发时也可以直接把目录装进当前 profile（会写入 `~/.dsh/profiles/desktop/package.json`
-与 `cordis.patch.yml`，需要一次 danger-full-access 审批；`plugin_manager remove_bundle` 可回滚）：
+需要同时安装 `@kenz1117/dsh-ui-usage-billing`（`>= 1.8.0`，提供余额与用量接口）；没装时卡片会提示先安装它。本地开发可把目录安装到 profile：
 
 ```powershell
 # 在 DSH 会话里对 lead 代理说：
@@ -72,13 +54,11 @@ dsh plugin add dsh-model-balances
 
 ## 已知限制
 
-- 只覆盖「有余额查询接口」的提供商。硅基流动、阶跃星辰、月之暗面、腾讯云 TokenHub 等没有公开余额
-  接口的平台只显示「额度未知」，真实余额需要去各自控制台查看。
-- 哪些厂商能查到数字由 `@kenz1117/dsh-ui-usage-billing` 决定，充值到账后会自动从「额度未知」变成金额。
-- billing 侧有 5 分钟缓存，点刷新只是触发它重查。
-- 今日花费依赖 `usage-stats`：这条路由不可用时只显示余额；某天账本缺失（旧版用量统计没落盘的会话行）
-  就统计不到那部分。
-- 与 usage-billing 同槽时，它会收成 36px 图标（其自身的邻居降级逻辑），完整面板需点开。
+- 只覆盖有余额查询接口的提供商；硅基流动、阶跃星辰、月之暗面、腾讯云 TokenHub 等没有公开余额接口的平台只显示「额度未知」，真实余额需到各自控制台查看。
+- usage-billing 自身对余额有 5 分钟缓存；点刷新会重新请求，但最终数值受它的缓存约束。
+- 今日花费和可用天数依赖 `usage-stats`；该路由不可用时只显示余额。没有用量记录时今日花费为 0、可用天数不显示。
+- 充值识别基于本机余额快照，只保留当前浏览器里的历史；换浏览器、清 localStorage 或长时间未打开页面会丢失部分观测区间。
+- 仅适用于 DSH Web GUI（桌面端嵌入的也是同一个页面）；纯终端 CLI 不会加载。
 
 ## 结构
 
@@ -86,8 +66,10 @@ dsh plugin add dsh-model-balances
 package.json       # dsh.bundle.patch + dsh.client(web)，可选 peer 依赖 usage-billing
 cordis.patch.yml   # 注册插件入口 id: model-balances
 index.js           # 宿主侧空壳（纯客户端插件）
-client.js          # 卡片组件：拉取、渲染、轮询、折叠、locale
-locale/*.json      # 中英文案
-screenshots/       # README 用的卡片截图
+client.js          # 余额卡、右侧区块、右键菜单：拉取、归因、估算、轮询、locale
+locale/*.json      # 市场使用的中英文案
+screenshots/       # README 与市场用的实机截图
 icon.svg
 ```
+
+[MIT](LICENSE) © 2026 pangh0928

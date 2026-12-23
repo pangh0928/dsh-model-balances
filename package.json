@@ -1,7 +1,7 @@
 {
   "name": "dsh-model-balances",
-  "version": "0.2.2",
-  "description": "Show the available balance of every configured model provider in a card floating left of the DSH composer status row.",
+  "version": "0.3.0",
+  "description": "Show every configured model provider's balance, today's spend and estimated days left in a floating card or the session side panel, with low-balance alerts and top-up history.",
   "type": "module",
   "license": "MIT",
   "author": "pangh0928",
@@ -13,8 +13,10 @@
     "dsh",
     "balance",
     "usage",
+    "cost",
     "overlay",
-    "composer"
+    "composer",
+    "session-panel"
   ],
   "repository": {
     "type": "git",
@@ -38,7 +40,8 @@
     "icon.svg",
     "screenshots",
     "screenshots.json",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "peerDependencies": {
     "@kenz1117/dsh-ui-usage-billing": ">=1.8.0"
