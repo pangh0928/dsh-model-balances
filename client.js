@@ -7,13 +7,13 @@
  * card's right-click menu. One row per wallet: the DeepSeek account wallet and
  * the API-key wallet are two separate rows, and every other configured provider
  * with a readable balance follows. Data comes from the anonymous,
- * loopback-guarded routes of the usage-billing plugin:
+ * loopback-guarded routes registered by this plugin's host half:
  *
- *   /api/billing/balance         remaining balance per wallet (cached 5 min)
- *   /api/billing/usage-stats     today's spend, last-7-day history
- *   /api/billing/pricing         USD / EUR → CNY mid rates (refreshed every 5 min)
- *   /api/billing/subscriptions   subscription-plan quota windows (optional)
- *   /api/billing/relay-quotas    relay-site quota windows / balances (optional)
+ *   /api/model-balances/balance         remaining balance per wallet (cached 5 min)
+ *   /api/model-balances/usage-stats     today's spend, last-7-day history
+ *   /api/model-balances/pricing         USD / EUR → CNY mid rates (refreshed every 5 min)
+ *   /api/model-balances/subscriptions   subscription-plan quota windows (optional)
+ *   /api/model-balances/relay-quotas    relay-site quota windows / balances (optional)
  *
  * Each wallet row shows name + balance, and beneath it today's spend and an
  * estimated number of days the balance lasts at the recent daily burn. A
@@ -21,9 +21,9 @@
  * and called out in a compact notice; balances that rise between polls are
  * recorded locally as top-ups.
  *
- * Spend attribution cannot rely on the balance rows' own route claims: the
- * DeepSeek api-key and account rows both report `sourceRoute: "deepseek"`, and
- * the account row reports no attributed route at all. So today's cost is read
+ * Spend attribution cannot rely on the balance rows' own route claims alone:
+ * the DeepSeek api-key and account rows both report `sourceRoute: "deepseek"`.
+ * So today's cost is read
  * from the model×day×site dimension and re-bucketed with the harness's
  * `<route>` / `<route>-official` (api key) and `<route>-account` (account
  * wallet) split. Sites no wallet claims are reported as a residual in the
@@ -46,11 +46,11 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useCallback, useRef } = React;
 
     const NS = 'dsh-model-balances';
-    const BALANCE_PATH = '/api/billing/balance';
-    const USAGE_PATH = '/api/billing/usage-stats';
-    const PRICING_PATH = '/api/billing/pricing';
-    const SUBSCRIPTIONS_PATH = '/api/billing/subscriptions';
-    const RELAYS_PATH = '/api/billing/relay-quotas';
+    const BALANCE_PATH = '/api/model-balances/balance';
+    const USAGE_PATH = '/api/model-balances/usage-stats';
+    const PRICING_PATH = '/api/model-balances/pricing';
+    const SUBSCRIPTIONS_PATH = '/api/model-balances/subscriptions';
+    const RELAYS_PATH = '/api/model-balances/relay-quotas';
     const POLL_MS = 30 * 1000;
     const PRICING_REFRESH_MS = 5 * 60 * 1000;
     const MAX_ROWS = 5;
@@ -93,7 +93,7 @@ window.__ModuleLoader__.load({
         empty: '暂无余额数据',
         none: '暂无可显示的余额',
         error: '余额获取失败 · 点击重试',
-        missing: '需先安装 usage-billing 插件',
+        missing: '本机余额服务不可用',
         loading: '载入中…',
         more: '还有 {n} 项',
         account: '账号',
@@ -159,7 +159,7 @@ window.__ModuleLoader__.load({
         empty: 'No balance data',
         none: 'No balance to show',
         error: 'Failed to load balances · click to retry',
-        missing: 'Install the usage-billing plugin first',
+        missing: 'Local balance service unavailable',
         loading: 'Loading…',
         more: '{n} more',
         account: 'Account',
@@ -292,8 +292,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Daily spend per route, served by the same aggregation the billing
-     * dashboard reads. The payload is heavy but the host keeps a
+     * Daily spend per route, aggregated from local session events by this
+     * plugin's host. The payload is heavy but the host keeps a
      * stale-while-revalidate cache, so a 30s poll is cheap.
      */
     async function requestUsage(signal) {

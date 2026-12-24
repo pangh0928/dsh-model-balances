@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Model Balances",
-    "description": "Show every configured provider's balance, today's spend and estimated days left in a floating card or the session side panel, with low-balance alerts and top-up history. Refreshes on click and every 30 seconds; requires the usage-billing plugin."
+    "description": "Show every configured provider's balance, today's spend and estimated days left in a floating card or the session side panel, with low-balance alerts and top-up history. Refreshes on click and every 30 seconds; includes its own balance and usage adapters."
   }
 }
