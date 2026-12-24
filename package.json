@@ -1,12 +1,12 @@
 {
   "name": "dsh-model-balances",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "Show every configured model provider's balance, today's spend and estimated days left in a floating card or the session side panel, with low-balance alerts and top-up history.",
   "type": "module",
   "license": "MIT",
   "author": "pangh0928",
   "engines": {
-    "dsh": ">=0.2.2-rc.1"
+    "dsh": ">=0.3.0-rc.5"
   },
   "keywords": [
     "dsh-plugin",
@@ -35,6 +35,7 @@
   "files": [
     "index.js",
     "client.js",
+    "host/*.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -44,12 +45,7 @@
     "CHANGELOG.md"
   ],
   "peerDependencies": {
-    "@kenz1117/dsh-ui-usage-billing": ">=1.8.0"
-  },
-  "peerDependenciesMeta": {
-    "@kenz1117/dsh-ui-usage-billing": {
-      "optional": true
-    }
+    "@deepseek-ai/dsh-credentials": "*"
   },
   "dsh": {
     "bundle": {
